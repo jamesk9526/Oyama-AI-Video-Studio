@@ -88,6 +88,8 @@ contextBridge.exposeInMainWorld('minimax', {
   openStudio: () => ipcRenderer.invoke('window:open-studio'),
   openMovieEditor: () => ipcRenderer.invoke('window:open-movie-editor'),
   exportVideo: (source: string, suggestedName: string) => ipcRenderer.invoke('video:export', source, suggestedName),
+  validateH3Latent: (source: string, outputDirectory: string, width: number, height: number) => ipcRenderer.invoke('h3:validate-latent', source, outputDirectory, width, height),
+  assembleContinuation: (request: unknown, outputDirectory: string, ffmpegPath: string) => ipcRenderer.invoke('video:continuation-assemble', request, outputDirectory, ffmpegPath),
   prepareContinuationSource: (sources: string[], throughTime: number | null, outputDirectory: string, ffmpegPath: string) => ipcRenderer.invoke('video:continuation-source', sources, throughTime, outputDirectory, ffmpegPath),
   prepareRippleChunkSource: (source: string, startFrame: number, sourceFrames: number, outputDirectory: string, ffmpegPath: string) => ipcRenderer.invoke('video:ripple-chunk-source', source, startFrame, sourceFrames, outputDirectory, ffmpegPath),
   assembleRippleChunks: (clips: Array<{ source: string; sourceFrames: number; overlapFrames: number }>, originalSource: string, duration: number, width: number, height: number, blend: boolean, outputDirectory: string, ffmpegPath: string) => ipcRenderer.invoke('video:ripple-assemble', clips, originalSource, duration, width, height, blend, outputDirectory, ffmpegPath),

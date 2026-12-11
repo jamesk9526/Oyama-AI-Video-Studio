@@ -1,4 +1,4 @@
-import type { ContinueBeat, ContinueScript, ContinuationSettings } from '../components/ContinueWorkspace'
+import type { ContinueBeat, ContinueScript, ContinuationSettings } from './continuationTypes'
 import type { GenerationJob } from '../types'
 import { createSceneState, defaultPreservedAttributes, type ScenePromptState, type SceneReference } from './scenePromptState'
 
@@ -49,7 +49,7 @@ export function continuationReferenceReplaced(beat: ContinueBeat, file: SceneRef
   return !ownerId || references.some(ref => ref.file.path === file.path && ref.ownerId === ownerId)
 }
 
-export const continuationBeatSignature = (beat: ContinueBeat, videoName = '', route = '', continuity?: ContinuationSettings) => JSON.stringify({ name: beat.name, videoName, route, prompt: beat.prompt, duration: beat.duration, frameTime: beat.frameTime, continuity, cameraOverride: beat.cameraOverride, shotSize: beat.shotSize, cameraAngle: beat.cameraAngle, cameraMovement: beat.cameraMovement, continuityBreak: beat.continuityBreak, sourceMode: beat.sourceMode ?? 'previous', sourceBeatId: beat.sourceBeatId, replacements: Object.entries(beat.replacements).map(([role, file]) => [role, file?.path, beat.replacementOwnerIds?.[role as keyof ContinueBeat['replacementOwnerIds']]]) })
+export const continuationBeatSignature = (beat: ContinueBeat, videoName = '', route = '', continuity?: ContinuationSettings) => JSON.stringify({ name: beat.name, videoName, route, seed: beat.seed, prompt: beat.prompt, duration: beat.duration, frameTime: beat.frameTime, continuity, cameraOverride: beat.cameraOverride, shotSize: beat.shotSize, cameraAngle: beat.cameraAngle, cameraMovement: beat.cameraMovement, continuityBreak: beat.continuityBreak, sourceMode: beat.sourceMode ?? 'previous', sourceBeatId: beat.sourceBeatId, replacements: Object.entries(beat.replacements).map(([role, file]) => [role, file?.path, beat.replacementOwnerIds?.[role as keyof ContinueBeat['replacementOwnerIds']]]) })
 
 export function continuationFilenamePart(value: string, fallback: string, maxLength = 48) {
   return value.trim().replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '').slice(0, maxLength) || fallback.slice(0, maxLength)

@@ -51,6 +51,47 @@
 .app-shell .sidebar-status-current,
 .app-shell .model-health { background: var(--surface-2); border-color: var(--line); }
 
+.app-shell .sidebar { padding: 10px 9px; }
+.app-shell .sidebar-header { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 40px; margin-bottom: 8px; }
+.app-shell .sidebar-header .sidebar-brand { flex: 1; margin: 0; }
+.app-shell .sidebar-header .sidebar-brand-text strong { font-size: 11px; }
+.app-shell .sidebar-header .sidebar-toggle { flex: 0 0 28px; width: 28px; height: 28px; }
+.app-shell .sidebar-browse { width: 100%; min-height: 34px; margin: 0 0 12px; padding: 0 9px; border-style: solid; background: transparent; font-size: 11px; }
+.app-shell .sidebar-browse kbd { margin-left: auto; }
+.app-shell .sidebar-nav { display: block; flex: 1 1 auto; min-height: 0; }
+.app-shell .sidebar-nav .nav-group { align-content: start; grid-auto-rows: min-content; gap: 3px; }
+.app-shell .sidebar-nav .nav-section-label { padding-block: 4px 6px; }
+.app-shell .nav-button { min-height: 36px !important; margin-block: 0 !important; padding-inline: 10px; border-radius: 7px !important; font-size: 11px; }
+.app-shell .nav-button.active { border-color: transparent !important; background: var(--accent-soft) !important; box-shadow: inset 2px 0 var(--accent) !important; }
+.app-shell .sidebar-status { gap: 3px; padding-top: 9px; border-top: 1px solid var(--line); }
+.app-shell .sidebar-runtime { display: flex; align-items: center; gap: 9px; min-width: 0; width: 100%; min-height: 50px; margin: 3px 0; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.app-shell .sidebar-runtime:hover { border-color: var(--line-strong); background: var(--surface-3); }
+.app-shell .sidebar-runtime:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.app-shell .sidebar-runtime-indicator { display: grid; flex: 0 0 20px; place-items: center; }
+.app-shell .sidebar-runtime.connected .sidebar-status-dot { background: #4fd68a; }
+.app-shell .sidebar-runtime.offline .sidebar-status-dot { background: #f0bc66; }
+.app-shell .sidebar-runtime-copy { display: grid; gap: 4px; min-width: 0; }
+.app-shell .sidebar-runtime-copy strong { overflow: hidden; font-size: 10px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.app-shell .sidebar-runtime-copy small { display: flex; align-items: center; gap: 4px; overflow: hidden; color: var(--muted-2); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.app-shell.sidebar-collapsed .sidebar-header { justify-content: center; flex-wrap: wrap; }
+.app-shell.sidebar-collapsed .sidebar-header .sidebar-brand { flex: 0 0 100%; justify-content: center; }
+.app-shell.sidebar-collapsed .sidebar-header .sidebar-toggle { flex: 0 0 28px; }
+.app-shell.sidebar-collapsed .sidebar-runtime { justify-content: center; padding-inline: 0; }
+.app-shell.sidebar-collapsed .sidebar-runtime-copy { display: none; }
+
+@media (max-width: 900px) and (min-width: 681px) {
+  .video-shell-active .sidebar-header { justify-content: center; flex-wrap: wrap; }
+  .video-shell-active .sidebar-header .sidebar-brand { flex: 0 0 100%; justify-content: center; }
+  .video-shell-active .sidebar-brand-text, .video-shell-active .sidebar-browse span, .video-shell-active .sidebar-browse kbd, .video-shell-active .sidebar-runtime-copy { display: none; }
+  .video-shell-active .sidebar-runtime { justify-content: center; padding-inline: 0; }
+}
+@media (max-width: 680px) {
+  .app-shell .nav-button { min-height: 42px !important; }
+  .video-shell-active:not(.sidebar-collapsed) .sidebar-brand-text, .video-shell-active:not(.sidebar-collapsed) .sidebar-browse span, .video-shell-active:not(.sidebar-collapsed) .sidebar-browse kbd, .video-shell-active:not(.sidebar-collapsed) .sidebar-runtime-copy { display: grid; }
+  .video-shell-active:not(.sidebar-collapsed) .sidebar .nav-button { justify-content: flex-start; }
+  .video-shell-active:not(.sidebar-collapsed) .sidebar .nav-button span, .video-shell-active:not(.sidebar-collapsed) .sidebar .nav-section-label { display: initial; }
+}
+
 .app-shell .main-area,
 .video-workspace-shell {
   background: radial-gradient(850px 520px at 90% -12%, rgb(91 134 65 / 11%), transparent 68%), var(--bg) !important;

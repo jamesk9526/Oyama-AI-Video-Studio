@@ -1,6 +1,6 @@
 {
   "name": "oyama-ai-video-studio",
-  "version": "1.0.0-alpha.72",
+  "version": "1.0.0-alpha.74",
   "private": true,
   "description": "Local-first AI video studio powered by ComfyUI",
   "author": {
@@ -17,7 +17,7 @@
     "build:electron": "tsc -p tsconfig.electron.json",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "lint": "eslint . --max-warnings 0",
-    "test": "pnpm test:navigation && pnpm test:scene && pnpm test:character-library && pnpm test:prompt-auto-tags && pnpm test:lm-studio-api && pnpm test:llm-stream && pnpm test:preload-sandbox && pnpm test:workflows && pnpm test:ltx-ripple && pnpm test:fire-red-edit && pnpm test:continuation && pnpm test:atomic-saves && pnpm test:movie-editor && pnpm test:comfy-cancel && pnpm test:comfy-job-state && pnpm test:job-persistence && pnpm test:legacy-browser-storage && pnpm test:workspace-persistence",
+    "test": "pnpm test:navigation && pnpm test:scene && pnpm test:character-library && pnpm test:prompt-auto-tags && pnpm test:lm-studio-api && pnpm test:llm-stream && pnpm test:preload-sandbox && pnpm test:workflows && pnpm test:ltx-ripple && pnpm test:fire-red-edit && pnpm test:continuation && pnpm test:h3-review && pnpm test:atomic-saves && pnpm test:movie-editor && pnpm test:comfy-cancel && pnpm test:comfy-job-state && pnpm test:job-persistence && pnpm test:legacy-browser-storage && pnpm test:workspace-persistence",
     "test:comfy-cancel": "node scripts/test-comfy-cancel.cjs",
     "test:comfy-job-state": "node scripts/test-comfy-job-state.cjs",
     "test:job-persistence": "node scripts/test-job-persistence.cjs",
@@ -31,6 +31,9 @@
     "test:preload-sandbox": "node scripts/test-preload-sandbox.cjs",
     "test:workspace-persistence": "node scripts/test-workspace-persistence.cjs",
     "test:navigation": "node scripts/test-workspace-navigation.cjs",
+    "test:h3-review-electron": "pnpm build:electron && node scripts/test-h3-review-electron.cjs",
+    "test:continuation-media": "node scripts/test-continuation-media.cjs",
+    "test:h3-review": "node scripts/test-h3-review.cjs",
     "test:continuation": "node scripts/test-continuation.cjs",
     "test:scene": "node scripts/test-scene-compiler.cjs",
     "test:clip-master": "node scripts/test-clip-master.cjs",

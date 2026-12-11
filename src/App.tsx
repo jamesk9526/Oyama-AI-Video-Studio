@@ -1,4 +1,5 @@
 import { WorkspaceSidebar } from './components/WorkspaceSidebar'
+import { WorkspaceToolBar } from './components/WorkspaceToolBar'
 import { ReferenceSourcePanel } from './components/ReferenceSourcePanel'
 import { WorkspaceProjectManager } from './components/WorkspaceProjectManager'
 import { WorkspaceTips } from './components/WorkspaceTips'
@@ -15,12 +16,12 @@ import { H3_PREVIEW_FPS, compactJob, compactSceneState, randomH3Seed, readWorksp
 import { WORKSPACE_PROJECTS_KEY, loadWorkspaceProjects, type WorkspaceProject } from './lib/workspaceProjects'
 import { modelPrecisionLabel, shortPrompt } from './lib/jobPresentation'
 import { comfyTerminalState, mayApplyHistoryUpdate, queuePromptPosition, queuePromptState } from './lib/comfyJobState'
-import { playableOutputUrl, readSavedJobs } from './lib/jobPersistence'
+import { playableOutputUrl, readSavedJobs, retainedGenerationJobs } from './lib/jobPersistence'
 import { H3_BENCHMARK_CONFIG_STORAGE_KEY, H3_BENCHMARK_STORAGE_KEY, benchmarkResultPatch, formatBenchmarkDuration, h3BenchmarkBackends, h3StackReport, loadH3BenchmarkConfig, loadH3BenchmarkResults, type H3BenchmarkConfig, type H3BenchmarkResult } from './lib/h3Diagnostics'
 import { findH3ParallelAttentionNode, findH3PreviewOverrideNode, findSolAttentionNode, findSolCompatibleCacheNode } from './lib/h3NodeDetection'
 import { workspaceTips } from './lib/workspaceTips'
 import { useLocalPersistence } from './lib/useLocalPersistence'
-import { workspaceLabel, workspaceProjectScope, workspaceProjectLabel, workspaceStorageKey, type WorkspaceProjectScope } from './lib/workspaceNavigation'
+import { workspaceTasks, workspaceLabel, workspaceProjectScope, workspaceProjectLabel, workspaceStorageKey, type WorkspaceProjectScope } from './lib/workspaceNavigation'
 import { PreviewPanel } from './components/Workspace'
 import { importSceneDraft } from './lib/sceneLegacyAdapter'
 import { analyzeSceneReference } from './lib/referenceAnalysis'
@@ -29,8 +30,12 @@ import { SceneContextPanels, SceneSelectionInspector } from './components/SceneC
 import { CreatePromptPanel } from './components/CreatePromptPanel'
 import { VideoCompare } from './components/VideoCompare'
 import { VideoExportButtons } from './components/VideoExportButtons'
-import { ContinueWorkspace, type ContinueBeat, type ContinueMethod, type ContinueScript } from './components/ContinueWorkspace'
-import { continuationReferenceReplaced, continuationSourceState, continuationBeatSignature, continuationOutputName, continuationPreviousAction, continuationTiming, nextContinuationOpenRequest, type ContinuationOpenRequest } from './lib/continuation'
+import { buildH3RefinementWorkflow, refinementDataReason } from './lib/h3Refinement'
+import { H3TakeReview } from './components/H3TakeReview'
+import type { H3ReviewCallbacks } from './lib/continuationTypes'
+import { ContinueWorkspace } from './components/ContinueWorkspace'
+import type { ContinueBeat, ContinueMethod, ContinueScript, H3RefinementRequest, ContinuationAssemblyRequest } from './lib/continuationTypes'
+import { continuationReferenceReplaced, continuationSourcePrompt, continuationSourceState, continuationBeatSignature, continuationOutputName, continuationPreviousAction, continuationTiming, nextContinuationOpenRequest, type ContinuationOpenRequest } from './lib/continuation'
 import { buildCharacterDialogueRequest } from './lib/dialogPolicy'
 import { compileScene } from './lib/h3SceneCompiler'
 import { bindSceneReferences, createSceneState, defaultPreservedAttributes, resizeScene, setFrameZeroGuide, value, type ScenePromptState, type SceneReference } from './lib/scenePromptState'
@@ -115,6 +120,7 @@ type ContinuationGenerationControl = {
   sourceJobId?: string
   requestedDuration: number
   deliveredDuration: number
+  throughTime?: number
   assembly: { sourcePath: string; trimFrames: number; blendFrames: number; useMotionTrim: boolean; hardCut?: boolean }
   motion?: { latentPath: string; contextFrames: number; blendFrames: number; carryAudio: boolean; suppressAudio: boolean }
 }
@@ -799,15 +805,15 @@ function App() {
 
   const jobsToPersist = useRef(jobs)
   const jobsPersistTimer = useRef<number | null>(null)
-  const persistedJobCheckpoint = useRef(jobs.slice(0, 100).map(job => `${job.id}:${job.promptId ?? ''}:${job.status}`).join('|'))
+  const persistedJobCheckpoint = useRef(retainedGenerationJobs(jobs).map(job => `${job.id}:${job.promptId ?? ''}:${job.status}`).join('|'))
   jobsToPersist.current = jobs
   useEffect(() => {
-    const checkpoint = jobs.slice(0, 100).map(job => `${job.id}:${job.promptId ?? ''}:${job.status}`).join('|')
+    const checkpoint = retainedGenerationJobs(jobs).map(job => `${job.id}:${job.promptId ?? ''}:${job.status}`).join('|')
     if (checkpoint !== persistedJobCheckpoint.current) {
       persistedJobCheckpoint.current = checkpoint
       if (jobsPersistTimer.current !== null) window.clearTimeout(jobsPersistTimer.current)
       jobsPersistTimer.current = null
-      persist('minimax.jobs', jobs.slice(0, 100).map(compactJob))
+      persist('minimax.jobs', retainedGenerationJobs(jobs).map(compactJob))
       return
     }
     // Sampler progress can arrive many times per second. Persist the latest
@@ -815,7 +821,7 @@ function App() {
     if (jobsPersistTimer.current !== null) return
     jobsPersistTimer.current = window.setTimeout(() => {
       jobsPersistTimer.current = null
-      persist('minimax.jobs', jobsToPersist.current.slice(0, 100).map(compactJob))
+      persist('minimax.jobs', retainedGenerationJobs(jobsToPersist.current).map(compactJob))
     }, 1200)
   }, [jobs, persist])
   useEffect(() => {
@@ -823,7 +829,7 @@ function App() {
       if (!force && document.visibilityState !== 'hidden') return
       if (jobsPersistTimer.current !== null) window.clearTimeout(jobsPersistTimer.current)
       jobsPersistTimer.current = null
-      persist('minimax.jobs', jobsToPersist.current.slice(0, 100).map(compactJob))
+      persist('minimax.jobs', retainedGenerationJobs(jobsToPersist.current).map(compactJob))
     }
     const onVisibilityChange = () => flush()
     const onPageHide = () => flush(true)
@@ -1116,11 +1122,13 @@ function App() {
   }
 
   const editContinuationSourcePrompt = (job: GenerationJob, revisedPrompt: string) => {
-    const sourceState = continuationSourceState(job)
+    const sourceState = job.h3Snapshot?.options.sceneState ?? continuationSourceState(job)
     const references = sourceState.references
     const originalSettings = job.renderSettings
     const originalSeed = originalSettings?.seed ?? job.seed ?? seed
-    setSceneState({ ...sourceState, scene: revisedPrompt, mode: job.mode, view: 'creative', manualPrompt: '' })
+    const revisedDuration = Math.min(15, job.assemblyTiming?.segmentDuration ?? job.h3Snapshot?.options.duration ?? job.duration)
+    setDuration(revisedDuration)
+    setSceneState({ ...sourceState, duration: revisedDuration, scene: revisedPrompt, mode: job.mode, view: 'creative', manualPrompt: '' })
     setFirstFrame(job.mode === 'image' || job.mode === 'frames' ? references.find(ref => ref.anchor === 'opening' && ref.file.kind === 'image')?.file ?? null : null)
     setLastFrame(job.mode === 'frames' ? references.find(ref => ref.anchor === 'ending' && ref.file.kind === 'image')?.file ?? null : null)
     setReferenceImages(job.mode === 'reference' ? references.filter(ref => ref.file.kind === 'image').map(ref => ref.file) : [])
@@ -2293,6 +2301,7 @@ function App() {
     const job: GenerationJob = {
       id: localId,
       outputName: control?.continuation?.outputName,
+      assemblyTiming: control?.continuation ? { trimFrames: control.continuation.assembly.trimFrames, blendFrames: control.continuation.assembly.blendFrames, throughTime: control.continuation.throughTime, hardCut: Boolean(control.continuation.assembly.hardCut), segmentDuration: control.continuation.deliveredDuration + control.continuation.assembly.blendFrames / 24 } : undefined,
       continuation: control?.continuation ? { scriptId: control.continuation.scriptId, beatId: control.continuation.beatId, beatSignature: control.continuation.beatSignature, sourceJobId: control.continuation.sourceJobId, requestedDuration: control.continuation.requestedDuration, deliveredDuration: control.continuation.deliveredDuration } : undefined,
       latentFile,
       continuityState: boundScene,
@@ -2424,6 +2433,10 @@ function App() {
       const graph = target === 'image'
         ? buildMiniMaxReferenceStillWorkflow(generationOptions, selection, { images, videos, audios })
         : buildMiniMaxWorkflow(generationOptions, selection, { first, last, images, videos, audios, source: sourceVideo })
+      if (target === 'video' && latentFile && (!generationOptions.upscale || generationOptions.upscale.type === 'refine')) {
+        const snapshot = JSON.parse(JSON.stringify({ version: 1, options: generationOptions, models: selection, uploads: { first, last, images, videos, audios }, graph, latentWidth: width, latentHeight: height })) as NonNullable<GenerationJob['h3Snapshot']>
+        setJobs(current => current.map(item => item.id === localId ? { ...item, h3Snapshot: snapshot } : item))
+      }
       if (h3GpuRouting) console.info(`[GPU Routing] ${h3GpuRouting.logLine} | Strategy: ${h3GpuRouting.workflow.strategy}`)
       if (control?.continuation) updatePreparation('Submitting continuation to ComfyUI')
       const response = await window.minimax.submitPrompt(settings.comfyUrl, graph, live.clientId)
@@ -2464,6 +2477,99 @@ function App() {
   const continuationAssemblyReady = ['MiniMaxH3LoopTrim', 'MiniMaxH3VideoMerge'].every(node => Boolean(info[node]))
   const continuationNodesReady = continuationAssemblyReady && ['MiniMaxH3SaveLatent', 'MiniMaxH3LoadLatent', 'MiniMaxH3VideoExtender', 'MiniMaxH3MotionContext'].every(node => Boolean(info[node]))
   const missingContinuationNodes = ['MiniMaxH3LoopTrim', 'MiniMaxH3VideoMerge', 'MiniMaxH3SaveLatent', 'MiniMaxH3LoadLatent', 'MiniMaxH3VideoExtender', 'MiniMaxH3MotionContext'].filter(node => !info[node])
+  const refinementReason = (job: GenerationJob, target: 'refine' | 'h3') => {
+    const reason = refinementDataReason(job)
+    if (reason) return reason
+    if (!status.connected) return 'Start ComfyUI and test the connection.'
+    if (!info.MiniMaxH3LoadLatent) return 'Install H3 Load AV Latent and reconnect.'
+    if (target === 'h3' && !h3LearnedUpscaleReady) return 'Install the H3 learned 3D upscaler node and checkpoint, then reconnect.'
+    return ''
+  }
+
+  const refineH3Take = async (parent: GenerationJob, request: H3RefinementRequest): Promise<string> => {
+    const reason = refinementReason(parent, request.target)
+    if (reason) throw new Error(reason)
+    if (!settings || submitting) throw new Error('Wait for the current submission to finish.')
+    const snapshot = parent.h3Snapshot!
+    const id = createId()
+    const outputName = `quality/${parent.id}/${request.target}_${id}`
+    const job: GenerationJob = {
+      ...parent, id, createdAt: Date.now(), promptId: undefined, status: 'queued', progress: 0,
+      outputUrl: undefined, localOutputPath: undefined, segmentOutputUrl: undefined, segmentOutputPath: undefined,
+      continuation: undefined, latentFile: undefined, latentPath: undefined, h3Snapshot: undefined,
+      comfyActivity: [], execution: parent.execution, currentStep: undefined, totalSteps: request.steps,
+      startedAt: undefined, renderDurationMs: undefined, lastSamplerStepAt: undefined, samplerPass: 'refine',
+      refinementSteps: request.steps, steps: 0, refinementStepCostMultiplier: request.target === 'h3' ? 4 : 1,
+      h3ProReviewPending: false, h3ProSourceSignature: undefined, error: undefined,
+      refinement: { parentJobId: parent.id, ...request }, outputName,
+      duration: parent.assemblyTiming?.segmentDuration ?? frameCount(snapshot.options.duration) / 24,
+      width: request.target === 'h3' ? h3LatentUpscaleSize(snapshot.latentWidth) : snapshot.latentWidth,
+      height: request.target === 'h3' ? h3LatentUpscaleSize(snapshot.latentHeight) : snapshot.latentHeight,
+      progressLabel: 'Checking saved take and refinement requirements',
+    }
+    setSubmitting(true)
+    setJobs(current => [job, ...current])
+    try {
+      const latentPath = await window.minimax.validateH3Latent(parent.latentPath ?? parent.latentFile!, activeOutputDirectory, snapshot.latentWidth, snapshot.latentHeight)
+      const options = snapshot.options
+      if (options.motionContext) await window.minimax.validateH3Latent(options.motionContext.latentPath, activeOutputDirectory, snapshot.options.width, snapshot.options.height)
+      const media = [
+        ...(options.firstFrame ? [{ path: options.firstFrame, kind: 'image' as const }] : []),
+        ...(options.lastFrame ? [{ path: options.lastFrame, kind: 'image' as const }] : []),
+        ...options.referenceImages.map(path => ({ path, kind: 'image' as const })),
+        ...options.referenceVideos.map(path => ({ path, kind: 'video' as const })),
+        ...options.referenceAudios.map(path => ({ path, kind: 'audio' as const })),
+      ]
+      const invalid = (await window.minimax.validateMediaFiles(media)).find(item => !item.valid)
+      if (invalid) throw new Error(`Saved reference unavailable: ${invalid.path}. ${invalid.reason ?? 'Restore the file or generate a new take.'}`)
+      const upload = (path: string) => window.minimax.uploadInput(settings.comfyUrl, path)
+      const uploadImage = async (path: string) => {
+        const file = options.sceneState?.references.find(reference => reference.file.path === path)?.file
+          ?? parent.referenceFiles?.find(reference => reference.path === path)
+          ?? { path, name: path.split(/[\\/]/).at(-1) ?? 'Saved reference', kind: 'image' as const }
+        return window.minimax.uploadImageData(settings.comfyUrl, await prepareImage(file, options.width, options.height))
+      }
+      const [first, last, images, videos, audios] = await Promise.all([
+        options.firstFrame ? uploadImage(options.firstFrame) : undefined, options.lastFrame ? uploadImage(options.lastFrame) : undefined,
+        Promise.all(options.referenceImages.map(uploadImage)), Promise.all(options.referenceVideos.map(upload)), Promise.all(options.referenceAudios.map(upload)),
+      ])
+      const deliveredSource = parent.continuation ? parent.segmentOutputPath ?? parent.segmentOutputUrl : parent.localOutputPath ?? parent.outputUrl
+      if (!deliveredSource) throw new Error('The accepted clip is unavailable. Restore its file or generate a new take.')
+      const localSource = await window.minimax.prepareContinuationSource([deliveredSource], null, activeOutputDirectory, settings.ffmpegPath)
+      const delivered = await upload(localSource)
+      const graph = buildH3RefinementWorkflow({ ...parent, latentPath }, request, { first, last, images, videos, audios }, delivered, outputName, h3LearnedUpscaleModel)
+      for (const node of Object.values(graph)) {
+        const definition = info[node.class_type]
+        if (!definition) throw new Error(`Missing refinement node ${node.class_type}. Update ComfyUI and reconnect.`)
+        for (const [key, value] of Object.entries(node.inputs)) {
+          if (!definition.input.required[key] && !definition.input.optional?.[key]) throw new Error(`Installed ${node.class_type} does not support ${key}. Update the node and reconnect.`)
+          const available = choices(info, node.class_type, key)
+          if (available.length && typeof value === 'string' && !available.includes(value)) throw new Error(`Saved model or setting unavailable: ${value}. Restore it before refining.`)
+        }
+      }
+      if (cancellationRequests.current.has(id)) throw new Error('Refinement cancelled before submission.')
+      const response = await window.minimax.submitPrompt(settings.comfyUrl, graph, live.clientId)
+      live.registerWorkflow(response.prompt_id, graph, false)
+      if (cancellationRequests.current.has(id)) {
+        await window.minimax.cancelPrompt(settings.comfyUrl, response.prompt_id)
+        setJobs(current => current.map(item => item.id === id ? { ...item, promptId: response.prompt_id, status: 'cancelled', progressLabel: 'Refinement cancelled' } : item))
+      } else setJobs(current => current.map(item => item.id === id ? { ...item, promptId: response.prompt_id, status: 'running', progress: 4, progressLabel: 'Waiting for H3 refinement' } : item))
+      return id
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause)
+      const cancelled = cancellationRequests.current.has(id)
+      setJobs(current => current.map(item => item.id === id ? { ...item, status: cancelled ? 'cancelled' : 'failed', error: cancelled ? undefined : message, progressLabel: cancelled ? 'Refinement cancelled' : 'Refinement failed' } : item))
+      throw cause
+    } finally { cancellationRequests.current.delete(id); setSubmitting(false) }
+  }
+
+  const continuationSourceMetadata = useCallback((source: string) => window.minimax.getVideoMetadata(source, settings?.ffmpegPath ?? ''), [settings?.ffmpegPath])
+
+  const assembleContinuation = async (request: ContinuationAssemblyRequest) => {
+    if (!settings) throw new Error('Configure an output folder first.')
+    return window.minimax.assembleContinuation(request, activeOutputDirectory, settings.ffmpegPath)
+  }
+
   const generateContinuationBeat = async (script: ContinueScript, beat: ContinueBeat, source: GenerationJob | MediaFile, method: ContinueMethod, onProgress: (stage: string) => void) => {
     if (!settings) throw new Error('Open Settings and configure the output folder first.')
     onProgress('Locating the source video')
@@ -2600,7 +2706,7 @@ function App() {
     setDuration(renderDuration)
     setResolution(inheritedSettings?.resolution ?? `${sourceJob?.renderWidth ?? sourceJob?.width ?? externalMetadata?.width ?? Number(resolution.split('x')[0])}x${sourceJob?.renderHeight ?? sourceJob?.height ?? externalMetadata?.height ?? Number(resolution.split('x')[1])}`)
     const inheritedSeed = inheritedSettings?.seed ?? sourceJob?.seed
-    if (inheritedSeed !== undefined) { setSeed(inheritedSeed); setSeedLocked(true) }
+    setSeed(beat.seed ?? randomH3Seed(inheritedSeed ?? seed)); setSeedLocked(true)
     const inheritedTurbo = inheritedSettings?.turbo ?? sourceJob?.turbo ?? turbo
     setTurbo(inheritedTurbo === 'fast' && nextMode !== 'text' ? 'off' : inheritedTurbo)
     if (inheritedSettings) {
@@ -2644,6 +2750,7 @@ function App() {
         sourceJobId: sourceJob?.id ?? ('status' in source ? undefined : source.path),
         requestedDuration: beat.duration,
         deliveredDuration: timing.deliveredDuration,
+        throughTime: !hardCut && method === 'frame' ? (Math.floor(beat.frameTime * 24) + 1) / 24 : undefined,
         assembly: { sourcePath, trimFrames: timing.trimFrames, blendFrames: hardCut ? 0 : script.continuity.blendFrames, useMotionTrim: !hardCut && method === 'motion', hardCut },
         motion: !hardCut && method === 'motion' && sourceJob?.latentFile ? { latentPath: sourceJob.latentPath ?? sourceJob.latentFile, contextFrames: script.continuity.contextFrames, blendFrames: script.continuity.blendFrames, carryAudio: script.continuity.carryAudio, suppressAudio: effectiveNoDialogue } : undefined,
       } })
@@ -2688,12 +2795,8 @@ function App() {
   }
 
   const continueH3Pro = async (job: GenerationJob) => {
-    if (!job.h3ProReviewPending) return
-    if (job.h3ProSourceSignature !== h3ProSourceSignature) {
-      setNotice({ tone: 'error', text: 'The scene or render settings changed after this checkpoint. Restore them before continuing so the Pro refinement remains deterministic.' })
-      return
-    }
-    await generate('video', renderAnyway, { forceH3Pro: true, parentJobId: job.id })
+    try { await refineH3Take(job, { target: 'h3', steps: h3ProRefineSteps, denoise: 0.35 }) }
+    catch (cause) { setNotice({ tone: 'error', text: cause instanceof Error ? cause.message : String(cause) }) }
   }
 
   const sendStillToI2v = async (job: GenerationJob, provider: 'minimax' | 'ltx25') => {
@@ -3041,13 +3144,14 @@ function App() {
       {compareOpen && <VideoCompare onClose={closeVideoCompare} />}
       {projectManagerOpen && <WorkspaceProjectManager activeScope={workspaceProjectScope(view, musicEngine)} projects={workspaceProjects} onClose={() => setProjectManagerOpen(false)} onSave={saveWorkspaceProject} onLoad={loadWorkspaceProject} onRename={renameWorkspaceProject} onDelete={deleteWorkspaceProject} feedback={notice} />}
 
-      <WorkspaceSidebar view={view} musicEngine={musicEngine} open={sidebarOpen} connected={status.connected} modelReady={modelReady} modelCount={models.length} pendingCount={pendingJobs.length} workspaceName={workspaceLabel(view, musicEngine)} projectName={workspaceProjects.find(project => project.id === activeWorkspaceProjectId && project.scope === workspaceProjectScope(view, musicEngine))?.name ?? 'Current workspace'} onToggle={() => setSidebarOpen(value => !value)} onClose={() => setSidebarOpen(false)} onBrowse={() => setNavigatorOpen(true)} onNavigate={(next, engine) => { if (engine) setMusicEngine(engine); setView(next) }} onVideo={() => { setCharacterHandoff(null); setView('create') }} />
+      <WorkspaceSidebar view={view} musicEngine={musicEngine} open={sidebarOpen} connected={status.connected} modelReady={modelReady} modelCount={models.length} pendingCount={pendingJobs.length} workspaceName={workspaceLabel(view, musicEngine)} projectName={workspaceProjects.find(project => project.id === activeWorkspaceProjectId && project.scope === workspaceProjectScope(view, musicEngine))?.name ?? 'Current workspace'} onToggle={() => setSidebarOpen(value => !value)} onClose={() => setSidebarOpen(false)} onBrowse={() => setNavigatorOpen(true)} onNavigate={(next, engine) => { if (engine) setMusicEngine(engine); setView(next) }} onTask={task => { const destination = workspaceTasks.find(item => item.id === task); if (destination) { if (task === 'video') setCharacterHandoff(null); setView(destination.view) } }} />
 
       <main className="main-area" ref={mainAreaRef} aria-label={workspaceLabel(view, musicEngine)}>
+        {view !== 'create' && <WorkspaceToolBar view={view} engine={musicEngine} onNavigate={(next, engine) => { if (engine) setMusicEngine(engine); setView(next) }} onBrowse={() => setNavigatorOpen(true)} />}
         {!legacyMigrationDismissed && legacyMigration && (legacyMigration.available || legacyMigration.migrated) && <section className="legacy-migration-banner" aria-label="Previous Studio data migration"><div><strong>{legacyMigration.needsBrowserStorageRepair ? 'Restore your previous Studio projects and characters' : legacyMigration.migrated ? 'Previous Studio data is ready in Oyama' : 'Bring your previous Studio data into Oyama'}</strong><span>{legacyMigration.needsBrowserStorageRepair ? 'Settings were imported, but local characters, projects, and workspace state need one repair import. Open Settings to restore them.' : legacyMigration.migrated ? 'Your prior local profile was copied safely. You can rerun the import from Settings if you need to recover files added later.' : 'Import settings, saved intents, local projects, LAN pairing, and downloaded tools without replacing Oyama files.'}</span></div><div className="legacy-migration-banner-actions"><button type="button" className="secondary-button" onClick={() => setView('settings')}>Open Settings</button><button type="button" className="icon-button" onClick={dismissLegacyMigrationBanner} aria-label="Dismiss previous Studio migration notice" title="Dismiss"><X size={16} /></button></div></section>}
         {notice && <Notice tone={notice.tone} text={notice.text} onClose={() => setNotice(null)} />}
         <fieldset className="video-workspace-host" disabled={continuationPreparing} hidden={view !== 'create'} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>{continuationPreparing && <p role="status">Preparing continuation. Video controls will return when the beat is queued.</p>}
-          <VideoWorkspaceShell onOpenNavigator={() => setNavigatorOpen(true)} key={`create-${createResetKey}`} sceneState={sceneState} setSceneState={setSceneState} onAnalyzeReference={path => analyzeSceneReference(settings, path)}
+          <VideoWorkspaceShell onReviseReview={job => editContinuationSourcePrompt(job, continuationSourcePrompt(job))} onCancelReview={cancelJob} reviewJobs={jobs} onRefine={refineH3Take} refinementReason={refinementReason} onOpenNavigator={() => setNavigatorOpen(true)} key={`create-${createResetKey}`} sceneState={sceneState} setSceneState={setSceneState} onAnalyzeReference={path => analyzeSceneReference(settings, path)}
             projectName={workspaceProjects.find(project => project.id === activeWorkspaceProjectId && project.scope === workspaceProjectScope(view, musicEngine))?.name ?? 'Current workspace'} onOpenProjects={() => setProjectManagerOpen(true)} onNavigate={(nextView, engine) => { if (engine) setMusicEngine(engine); setView(nextView) }} onReset={resetCurrentWorkspace} historyJobs={jobs.filter(job => job.provider === 'minimax').slice(0, 12)} onSelectJob={selectActiveJob} onGenerate={() => void generateRef.current?.('video', renderAnyway)} onGenerateStill={() => void generateRef.current?.('image')} onCancel={() => { if (activeRenderJob) void cancelJob(activeRenderJob) }} activeRenderJob={activeRenderJob} cancelling={Boolean(activeRenderJob && cancellingIds.has(activeRenderJob.id))} onOpenSettings={() => setView('settings')} onOpenCompare={() => setCompareOpen(true)} compareOpen={compareOpen}
             info={info}
             gpuRoutingSummary={h3GpuRouting?.summary ?? 'GPU Routing: Auto'}
@@ -3293,7 +3397,7 @@ function App() {
           return generateLtx({ mode: 'image', prompt: `${walkthroughDirection} Location description: ${locationProfile} Camera language: ${cameraLanguage} Image clarity: ${clarityDirection} No cuts, no teleporting, no layout changes, no duplicated objects, no people as focal subjects, no dialogue, no text, no logos.`, width: 1344, height: 768, duration: Math.max(5, Math.min(20, options?.duration ?? 10)), preset: 'quality', seed: Math.floor(Math.random() * 1_000_000_000), filenamePrefix: 'MiniMax_location_walkthrough' }, firstFrame, { locationProjectId: project.id })
         }} />}
         {view === 'queue' && <JobsView title="Queue" note="Running and recent local generations" jobs={jobs} empty="No generations have been queued." cancellingIds={cancellingIds} onCancel={cancelJob} onRemove={removeJobFromHistory} />}
-        <div hidden={view !== 'continue'}><ContinueWorkspace openRequest={continuationOpenRequest} jobs={jobs} connected={status.connected} liveConnected={live.connected} motionReady={continuationNodesReady} assemblyReady={continuationAssemblyReady} missingNodes={missingContinuationNodes} livePreview={live.preview} cancellingIds={cancellingIds} onChooseVideo={async () => { const picked = await window.minimax.chooseMedia('video'); return picked ? { ...picked, kind: 'video', preview: await window.minimax.mediaUrl(picked.path) } : null }} onChooseImage={async () => { const picked = await window.minimax.chooseMedia('image'); return picked ? { ...picked, kind: 'image', preview: await window.minimax.mediaUrl(picked.path) } : null }} onGenerate={generateContinuationBeat} onCancel={cancelJob} onResetSource={() => setContinuationOpenRequest(current => ({ ...current, sourceId: null }))} onEditSourcePrompt={editContinuationSourcePrompt} /></div>
+        <div hidden={view !== 'continue'}><ContinueWorkspace onSourceMetadata={continuationSourceMetadata} onRefine={refineH3Take} refinementReason={refinementReason} onAssemble={assembleContinuation} openRequest={continuationOpenRequest} jobs={jobs} connected={status.connected} liveConnected={live.connected} motionReady={continuationNodesReady} assemblyReady={continuationAssemblyReady} missingNodes={missingContinuationNodes} livePreview={live.preview} cancellingIds={cancellingIds} onChooseVideo={async () => { const picked = await window.minimax.chooseMedia('video'); return picked ? { ...picked, kind: 'video', preview: await window.minimax.mediaUrl(picked.path) } : null }} onChooseImage={async () => { const picked = await window.minimax.chooseMedia('image'); return picked ? { ...picked, kind: 'image', preview: await window.minimax.mediaUrl(picked.path) } : null }} onGenerate={generateContinuationBeat} onCancel={cancelJob} onResetSource={() => setContinuationOpenRequest(current => ({ ...current, sourceId: null }))} onEditSourcePrompt={editContinuationSourcePrompt} /></div>
         {(view === 'movie' || (view === 'clipmaster' && clipMasterFromMovie)) && <div className="movie-integrated" hidden={view !== 'movie'}><div className="movie-workspace-heading"><div><h1>Oyama AI Movie</h1><p>Assemble renders, refine clips, and send frames to H3 or LTX.</p></div><button className="secondary-button" onClick={() => void window.minimax.openMovieEditor()}><ExternalLink size={15} />Open separate window</button></div><MovieEditor settings={settings} jobs={jobs} onCreate={(kind) => setView(kind === 'music' ? 'music' : 'ltx25')} onNotice={(tone, text) => setNotice({ tone, text })} onOpenClipMaster={clip => { setClipMasterClip(clip); setClipMasterFromMovie(true); setView('clipmaster') }} onUseFrame={receiveMovieFrame} /></div>}
         {view === 'library'  && <LibraryView jobs={jobs.filter((job) => job.status === 'completed')} settings={settings} onEdit={() => setView('movie')} onCreate={() => setView('create')} onUseLtx={loadStartFrameInLtx} onUseLastFrameReference={addVideoLastFrameAsReference} onNotice={(tone, text) => setNotice({ tone, text })} />}
         {view === 'clipmaster' && <ClipMasterBeta onUseFrame={receiveMovieFrame} clip={clipMasterClip ?? undefined} jobs={jobs} settings={settings} onClose={() => { setClipMasterClip(null); setView(clipMasterFromMovie ? 'movie' : 'library') }} onNotice={(tone, text) => setNotice({ tone, text })} onExportClip={clipMasterFromMovie ? clip => window.dispatchEvent(new CustomEvent('oyama-movie-add-media', { detail: clip })) : undefined} />}
@@ -3417,7 +3521,10 @@ type CreateViewProps = {
   onOpenContinuation(): void; onSendStillToI2v(job: GenerationJob, provider: 'minimax' | 'ltx25'): void; onContinue(job: GenerationJob): Promise<void>; onContinueReference(job: GenerationJob): Promise<void>; onContinueH3Pro(job: GenerationJob): Promise<void>; latestJob?: GenerationJob
 }
 
-type VideoShellProps = CreateViewProps & {
+type VideoShellProps = CreateViewProps & H3ReviewCallbacks & {
+  onReviseReview(job: GenerationJob): void
+  onCancelReview(job: GenerationJob): Promise<void>
+  reviewJobs: GenerationJob[]
   onOpenNavigator(): void; projectName: string; onOpenProjects(): void; onOpenSettings(): void
   onOpenCompare(): void; compareOpen: boolean
   onNavigate(view: View, engine?: 'acestep' | 'music3'): void; onReset(): void; historyJobs: GenerationJob[]; onSelectJob(id: string): void
@@ -3582,6 +3689,25 @@ function Inspector({ props, boundScene, selection, selectedFile, selectedReferen
 }
 
 function VideoWorkspaceShell(props: VideoShellProps) {
+  const [reviewVersionId, setReviewVersionId] = useState<string>()
+  const [qualitySelections, setQualitySelections] = useState<Record<string, Partial<Record<'refine' | 'h3', string>>>>(() => {
+    try { return JSON.parse(localStorage.getItem('oyama.h3.quality-selection.v1') || '{}') } catch { return {} }
+  })
+  const reviewParent = props.latestJob?.refinement ? props.reviewJobs.find(job => job.id === props.latestJob?.refinement?.parentJobId) : props.latestJob
+  const completedParent = reviewParent?.provider === 'minimax' && reviewParent.mediaType !== 'image' && reviewParent.status === 'completed' && reviewParent.outputUrl ? reviewParent : undefined
+  const qualityJobs = props.reviewJobs.filter(job => job.refinement?.parentJobId === completedParent?.id)
+  const selectedDelivery = props.reviewJobs.find(job => job.id === reviewVersionId) ?? (props.latestJob?.refinement ? props.latestJob : completedParent)
+  const deliveryAccepted = selectedDelivery && (!selectedDelivery.refinement || qualitySelections[selectedDelivery.refinement.parentJobId]?.[selectedDelivery.refinement.target] === selectedDelivery.id)
+  useEffect(() => { setReviewVersionId(undefined) }, [completedParent?.id])
+  const acceptQuality = (job: GenerationJob) => {
+    if (!job.refinement) return
+    const { parentJobId, target } = job.refinement
+    setQualitySelections(current => {
+      const next = { ...current, [parentJobId]: { ...current[parentJobId], [target]: job.id } }
+      try { localStorage.setItem('oyama.h3.quality-selection.v1', JSON.stringify(next)) } catch { /* Generation history retains every output. */ }
+      return next
+    })
+  }
   const [activeSection, setActiveSection] = useState<H3Section>('prompt')
   const [selection, setSelection] = useState<SceneInspectorSelection>({ kind: 'scene' })
   const [sceneEditorOpen, setSceneEditorOpen] = useState(false)
@@ -3621,6 +3747,7 @@ function VideoWorkspaceShell(props: VideoShellProps) {
   const assetRail = <AssetRail props={props} onSelect={file => { setRailAsset(file); const ref = boundScene.references.find(item => item.file.path === file.path); setSelection(ref ? { kind: 'reference', id: ref.id } : { kind: 'scene' }); setActiveSection('settings') }} />
   return <div className="video-workspace-shell">
     <ModeBar projectName={props.projectName} onOpenProjects={props.onOpenProjects} connected={props.connected} modelReady={props.modelReady} onOpenSettings={props.onOpenSettings} onOpenCompare={props.onOpenCompare} compareOpen={props.compareOpen} onOpenNavigator={props.onOpenNavigator} onReset={props.onReset} />
+    <WorkspaceToolBar view="create" engine="acestep" onNavigate={props.onNavigate} onBrowse={props.onOpenNavigator} />
     <div className="video-workspace-main">
       <div className="video-workbench">
         <WorkspaceSectionTabs<H3Section> tabs={h3Sections} active={activeSection} onChange={setActiveSection} label="H3 workflow sections" />
@@ -3644,11 +3771,11 @@ function VideoWorkspaceShell(props: VideoShellProps) {
           <section className="video-workspace-tab-panel" aria-label="Result" hidden={activeSection !== 'result'}>
             <div className="video-workflow-intro"><h2>Renders & next steps</h2><p>Review recent H3 jobs and choose a result to show in the preview.</p></div>
             <div className="video-result-history">{props.historyJobs.length ? props.historyJobs.map(item => <button type="button" key={item.id} className={props.latestJob?.id === item.id ? 'selected' : ''} onClick={() => props.onSelectJob(item.id)}><span className="video-history-thumb">{item.outputUrl && item.mediaType === 'image' ? <img src={item.outputUrl} alt="" /> : item.outputUrl && item.mediaType !== 'audio' ? <MovieMediaThumbnail source={item.outputUrl} posterUrl={item.thumbnailUrl} /> : <Film size={19} />}</span><span><strong>{shortPrompt(item.prompt) || 'Untitled render'}</strong><small>{item.status} · {item.width} × {item.height} · {item.duration}s</small></span></button>) : <p role="status">Your H3 renders will appear here after you generate a shot.</p>}</div>
-            {props.latestJob?.outputUrl && <div className="video-result-actions"><strong>Selected result</strong><span>{props.latestJob.width} × {props.latestJob.height} · {props.latestJob.duration}s</span>{props.latestJob.mediaType === 'image' ? <button type="button" onClick={() => props.onSendStillToI2v(props.latestJob!, 'minimax')}>Send to I2V</button> : props.latestJob.provider === 'minimax' ? <><button type="button" onClick={() => void props.onContinue(props.latestJob!)}>Continue video</button><button type="button" onClick={() => void props.onContinueReference(props.latestJob!)}>Continue in Reference</button></> : null}<VideoExportButtons job={props.latestJob} /></div>}
+            {props.latestJob?.outputUrl && !completedParent && <div className="video-result-actions"><strong>Selected result</strong><span>{props.latestJob.width} × {props.latestJob.height} · {props.latestJob.duration}s</span>{props.latestJob.mediaType === 'image' ? <button type="button" onClick={() => props.onSendStillToI2v(props.latestJob!, 'minimax')}>Send to I2V</button> : props.latestJob.provider === 'minimax' ? <><button type="button" onClick={() => void props.onContinue(props.latestJob!)}>Continue video</button><button type="button" onClick={() => void props.onContinueReference(props.latestJob!)}>Continue in Reference</button></> : null}<VideoExportButtons job={props.latestJob} /></div>}
           </section>
         </div>
       </div>
-      <aside className="video-preview-column" aria-label="Video preview"><PreviewStage job={props.latestJob} livePreview={props.livePreview} liveEnabled={props.liveEnabled} blurSensitive={props.blurNsfwPreview} blocker={blocker} onViewQueue={() => props.onNavigate('queue')} onDetach={detach} /></aside>
+      <aside className="video-preview-column" aria-label="Video preview">{completedParent ? <><H3TakeReview onDetach={detach} onCancel={props.onCancelReview} takes={[completedParent]} parent={completedParent} qualityJobs={qualityJobs} selectedId={reviewVersionId ?? props.latestJob?.id} onSelect={setReviewVersionId} acceptedId={completedParent.id} acceptedQualityIds={qualitySelections[completedParent.id]} onAcceptQuality={acceptQuality} onRefine={props.onRefine} refinementReason={props.refinementReason} blurSensitive={props.blurNsfwPreview} onRegenerate={() => props.onReviseReview(completedParent)} /><div className="h3-create-handoff"><button type="button" className="primary-button" onClick={() => void props.onContinue(completedParent)}>Continue accepted shot</button><button type="button" className="secondary-button" onClick={() => void props.onContinueReference(completedParent)}>Continue in Reference</button>{deliveryAccepted && selectedDelivery ? <VideoExportButtons job={selectedDelivery} /> : <small>Review and accept this quality version before exporting.</small>}</div></> : <PreviewStage job={props.latestJob} livePreview={props.livePreview} liveEnabled={props.liveEnabled} blurSensitive={props.blurNsfwPreview} blocker={blocker} onViewQueue={() => props.onNavigate('queue')} onDetach={detach} />}</aside>
     </div><GenerateBar props={props} blocker={blocker} />
     {previewPopoutRoot && createPortal(<DetachedPreviewMonitor job={props.latestJob} livePreview={props.livePreview} liveEnabled={props.liveEnabled} blurSensitive={props.blurNsfwPreview} />, previewPopoutRoot)}
     {sceneEditorOpen && <div className="video-scene-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setSceneEditorOpen(false) }}><div className="video-scene-dialog" role="dialog" aria-modal="true" aria-label="Scene details"><header><strong>Scene details</strong><button type="button" onClick={() => setSceneEditorOpen(false)} aria-label="Close scene details"><X size={18} /></button></header><SceneComposer state={boundScene} onChange={updateScene} selection={selection} onInspect={setSelection} options={[]} onAddReference={() => void props.chooseReference('image')} onManageReferences={() => void props.chooseReference('image')} onRemoveCharacter={props.removeCharacter} onUpdateReferenceFile={(path, file) => { const i = props.referenceImages.findIndex(item => item.path === path); if (i >= 0) props.updateReference(i, file) }} /><footer><button type="button" onClick={() => setSceneEditorOpen(false)}>Done</button></footer></div></div>}
@@ -3901,7 +4028,7 @@ export function LegacyCreateView(props: CreateViewProps) {
           </header>
           {inspectorTab === 'preview' && <div className="inspector-tab-panel preview-inspector-panel">
           {!latestJob && <div className="inspector-empty-state"><Film size={20} /><strong>No output yet</strong><small>Completed renders, generation details, and continuation tools will appear here.</small></div>}
-          {h3ProReview && latestJob?.h3ProReviewPending && latestJob.status === 'completed' && latestJob.outputUrl && <section className="h3-pro-review-card"><span><Sparkles size={17} /><span><strong>H3 Pro checkpoint ready</strong><small>Review this first-pass video. Continuing reruns the same locked seed and then performs the learned 2× latent upscale plus {h3ProRefineSteps} refinement steps.</small></span></span><button type="button" className="primary-button" disabled={submitting} onClick={() => void onContinueH3Pro(latestJob)}>{submitting ? <LoaderCircle className="spin" size={14} /> : <Play size={14} />}Continue upscale</button></section>}
+          {h3ProReview && latestJob?.h3ProReviewPending && latestJob.status === 'completed' && latestJob.outputUrl && <section className="h3-pro-review-card"><span><Sparkles size={17} /><span><strong>H3 Pro checkpoint ready</strong><small>Review this first-pass video. Continuing uses the saved accepted latent and then performs the learned 2× latent upscale plus {h3ProRefineSteps} refinement steps.</small></span></span><button type="button" className="primary-button" disabled={submitting} onClick={() => void onContinueH3Pro(latestJob)}>{submitting ? <LoaderCircle className="spin" size={14} /> : <Play size={14} />}Continue upscale</button></section>}
           {latestJob?.mediaType !== 'image' && latestJob?.provider === 'minimax' && latestJob.status === 'completed' && latestJob.outputUrl && <VideoContinuationControls job={latestJob} onContinue={onContinue} onContinueReference={onContinueReference} />}
           {latestJob?.mediaType === 'image' && latestJob.status === 'completed' && latestJob.outputUrl && <div className="still-result-actions"><a className="secondary-button" href={latestJob.outputUrl} target="_blank" rel="noreferrer"><ExternalLink size={15} />Open image</a><div className="still-i2v-actions"><span><ImagePlus size={15} />Send to I2V</span><button className="primary-button" onClick={() => onSendStillToI2v(latestJob, 'ltx25')}><Aperture size={15} />LTX 2.5</button><button className="secondary-button" onClick={() => onSendStillToI2v(latestJob, 'minimax')}><Film size={15} />MiniMax I2V</button></div></div>}
           {latestJob && <JobExecutionChips job={latestJob} expanded />}
@@ -3974,7 +4101,7 @@ export function LegacyCreateView(props: CreateViewProps) {
                 {upscaleMode === 'refine' && <><div className="h3-pro-refine-control"><NumberField label="Refinement steps" value={h3RefineSteps} min={1} max={30} step={1} onChange={(value) => setH3RefineSteps(Math.max(1, Math.min(30, Math.round(value) || 1)))} /><small>Start with 2–4 steps. More steps take longer at the same resolution.</small></div><div className="h3-pro-refine-control"><NumberField label="Refinement strength / denoise" value={h3RefineDenoise} min={0.01} max={1} step={0.05} onChange={(value) => setH3RefineDenoise(Math.max(0.01, Math.min(1, Number(value) || 0.01)))} /><small>Start at 0.30. Lower values preserve composition and motion; higher values redraw more detail.</small></div><p className="field-help" role="status" aria-live="polite">H3 runs a second partial-denoise pass on the original {resolution.replace('x', ' × ')} latent. The first pass audio stays in the final video.</p></>}
                 {upscaleMode === 'h3' && <><div className="h3-pro-refine-control"><NumberField label="H3 refinement steps" value={h3ProRefineSteps} min={1} max={30} step={1} onChange={(value) => setH3ProRefineSteps(Math.max(1, Math.min(30, Math.round(value) || 1)))} /><small>More steps can reconstruct additional detail but increase target-resolution render time. Start with 4–8.</small></div><label className="h3-pro-review-toggle"><input type="checkbox" checked={h3ProReview} onChange={(event) => setH3ProReview(event.target.checked)} /><span><strong>Review first pass before upscale</strong><small>{h3ProReview ? 'Render the native-size video first, review it, then choose Continue upscale.' : 'Run generation, learned 2× upscale, and H3 refinement automatically in one job.'}</small></span></label><p className="field-help">The learned 3D upscaler enlarges the video latent 2×, then H3 performs {h3ProRefineSteps} partial-denoise refinement step{h3ProRefineSteps === 1 ? '' : 's'} while the original audio latent stays locked. Final size: {resolution.split('x').map((value) => h3LatentUpscaleSize(Number(value))).join(' × ')}.</p></>}
                 {!h3LearnedUpscaleAvailable && <p className="field-help upscale-warning">To enable H3 Latent Upscale Pro, install the <a href="https://github.com/xmarre/Comfyui_Minimax_h3_latent_Upscaler-Plus" target="_blank" rel="noreferrer">H3 Latent Upscaler Plus nodes</a>, then put <a href="https://huggingface.co/LBH-123-AI/Minimax_h3_latent_Upscaler" target="_blank" rel="noreferrer">minimax_h3_latent_upscaler_3d_fp16.safetensors</a> in {h3LearnedUpscaleDirectory ? <code>{h3LearnedUpscaleDirectory}</code> : <code>ComfyUI/models/latent_upscale_models</code>}. Restart ComfyUI and refresh Local engine.{h3LearnedUpscaleMissingNodes.length ? ` Missing nodes: ${h3LearnedUpscaleMissingNodes.join(', ')}.` : !h3LearnedUpscaleModelDetected ? ' The running engine does not list the required 3D checkpoint.' : ''}</p>}
-                <p className={`field-help ${upscaleMode === 'rtx' ? 'upscale-warning' : ''}`}>{upscaleMode === 'ltx' ? `MiniMax frames are encoded with the LTX‑2.5 video VAE, spatially upsampled exactly 2×, decoded, and joined to the untouched MiniMax audio.` : upscaleMode === 'rtx' ? `Experimental frame-by-frame upscale using ${rtxModel || 'the selected model'} can amplify flicker.` : upscaleMode === 'h3' ? h3ProReview ? 'The checkpoint is a finished native-resolution video. Continue uses the same seed and settings for the Pro rerun.' : 'Direct mode runs the complete Pro pipeline without stopping for approval.' : upscaleMode === 'refine' ? 'The video latent is sampled again at the same resolution, with no upscaler model required.' : !ltxAvailable && ltxMissingNodes.length ? `LTX 2× is unavailable until ComfyUI provides: ${ltxMissingNodes.join(', ')}.` : 'The original MiniMax video is saved without post-processing.'}</p>
+                <p className={`field-help ${upscaleMode === 'rtx' ? 'upscale-warning' : ''}`}>{upscaleMode === 'ltx' ? `MiniMax frames are encoded with the LTX‑2.5 video VAE, spatially upsampled exactly 2×, decoded, and joined to the untouched MiniMax audio.` : upscaleMode === 'rtx' ? `Experimental frame-by-frame upscale using ${rtxModel || 'the selected model'} can amplify flicker.` : upscaleMode === 'h3' ? h3ProReview ? 'The checkpoint is a finished native-resolution video. Continue upscale refines the saved AV latent with the saved conditioning.' : 'Direct mode runs the complete Pro pipeline without stopping for approval.' : upscaleMode === 'refine' ? 'The video latent is sampled again at the same resolution, with no upscaler model required.' : !ltxAvailable && ltxMissingNodes.length ? `LTX 2× is unavailable until ComfyUI provides: ${ltxMissingNodes.join(', ')}.` : 'The original MiniMax video is saved without post-processing.'}</p>
               </div>
             </section>
             </div>

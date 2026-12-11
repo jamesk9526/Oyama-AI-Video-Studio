@@ -124,5 +124,6 @@ export function compactJob(job: GenerationJob): GenerationJob {
     ...job,
     referenceFiles: job.referenceFiles?.map(file => withoutPreview(file)!),
     continuityState: job.continuityState && compactSceneState(job.continuityState),
+    h3Snapshot: job.h3Snapshot && { ...job.h3Snapshot, options: { ...job.h3Snapshot.options, sceneState: job.h3Snapshot.options.sceneState && compactSceneState(job.h3Snapshot.options.sceneState) } },
   }
 }

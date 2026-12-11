@@ -9,6 +9,8 @@ const { execFile } = require('node:child_process')
 const { promisify } = require('node:util')
 const { Readable } = require('node:stream')
 const ts = require('typescript')
+const { load } = require('./test-ts-loader.cjs')
+const { assemblyFilter, validateAssembly } = load('electron/continuationMedia.ts')
 const run = promisify(execFile)
 const ffmpeg = process.env.FFMPEG_PATH || (fs.existsSync('C:/FFMPEG/bin/ffmpeg.exe') ? 'C:/FFMPEG/bin/ffmpeg.exe' : 'ffmpeg')
 const ffprobe = ffmpeg.replace(/ffmpeg(?=\.exe$|$)/, 'ffprobe')
@@ -135,6 +137,35 @@ async function main() {
     const remotePoster = await remoteThumbnail(null, remoteSource, ffmpeg)
     assert.ok((await fsp.stat(new URL(remotePoster).searchParams.get('path'))).size > 0)
     assert.equal(fs.existsSync(temporaryRemote), false, 'Downloaded thumbnail source must be removed')
+    const assemble = handler('video:continuation-assemble', {
+      ...dependencies, app: { getPath: () => folder }, randomUUID, validateAssembly, assemblyFilter,
+      mkdtemp: fsp.mkdtemp, rmdir: fsp.rmdir,
+    })
+    const latentModule = { exports: {} }
+    const latentCode = ts.transpileModule(fs.readFileSync(path.resolve(__dirname, '../electron/h3Latent.ts'), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText
+    new Function('require', 'module', 'exports', latentCode)(require, latentModule, latentModule.exports)
+    const latentPath = path.join(folder, 'fixture.safetensors')
+    const header = Buffer.from(JSON.stringify({
+      video: { dtype: 'F32', shape: [1, 24, 1, 12, 20], data_offsets: [0, 23040] },
+      audio: { dtype: 'F32', shape: [1, 64, 1], data_offsets: [23040, 23296] },
+    }))
+    const prefix = Buffer.alloc(8); prefix.writeBigUInt64LE(BigInt(header.length))
+    await fsp.writeFile(latentPath, Buffer.concat([prefix, header, Buffer.alloc(23296)]))
+    assert.equal(await latentModule.exports.validateH3Latent(latentPath, folder, 320, 192), latentPath, 'Matching joint AV safetensors validate without reading all latent bytes')
+    await assert.rejects(latentModule.exports.validateH3Latent(latentPath, folder, 640, 192), /does not match/)
+    await fsp.truncate(latentPath, 12)
+    await assert.rejects(latentModule.exports.validateH3Latent(latentPath, folder, 320, 192), /invalid header/)
+    const sourceDuration = Number((await probe(input)).format.duration)
+    for (const blendFrames of [0, 6]) {
+      const assembled = await assemble(null, { name: 'Test branch', width: 320, height: 192, clips: [
+        { source: input, duration: sourceDuration, hardCut: true, blendFrames: 0 },
+        { source: input, duration: sourceDuration, hardCut: false, blendFrames, throughTime: 1 },
+      ] }, folder, ffmpeg)
+      const metadata = await probe(assembled.path)
+      assert.ok(Math.abs(Number(metadata.format.duration) - (1 + sourceDuration - blendFrames / 24)) < .1, 'Branch timing honors chosen frames and consumes blend once')
+      assert.ok(metadata.streams.some(stream => stream.codec_type === 'audio'), 'Assembly preserves audio')
+      assert.ok(metadata.streams.some(stream => stream.codec_type === 'video' && stream.width === 320 && stream.height === 192 && stream.r_frame_rate === '24/1'), 'Export normalizes canvas and frame rate: ' + JSON.stringify(metadata.streams.filter(stream => stream.codec_type === 'video').map(stream => ({ width: stream.width, height: stream.height, fps: stream.r_frame_rate }))))
+    }
     const destination = path.join(folder, 'export.mp4')
     let result = { canceled: false, filePath: destination }
     const exportVideo = handler('video:export', { ...dependencies, BrowserWindow: { fromWebContents: () => null }, dialog: { showSaveDialog: async () => result } })
@@ -143,7 +174,7 @@ async function main() {
     await assert.rejects(exportVideo({ sender: {} }, input, 'Sample.mp4'), /already exists/)
     result = { canceled: true }
     assert.equal(await exportVideo({ sender: {} }, input, 'Sample.mp4'), null)
-    console.log('PASS: real FFmpeg continuation cadence, inclusive frame cut, silent audio alignment, source fallback, byte-range playback, local/remote thumbnail cache, and non-destructive exports')
+    console.log('PASS: real FFmpeg continuation cadence, inclusive frame cut, silent audio alignment, source fallback, byte-range playback, local/remote thumbnail cache, non-destructive exports, H3 AV header validation, and branch assembly with cuts/blends')
   } finally { await fsp.rm(folder, { recursive: true, force: true }) }
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

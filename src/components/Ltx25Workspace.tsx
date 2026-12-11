@@ -1,3 +1,5 @@
+import { usePromptHandoff } from '../lib/usePromptHandoff'
+import type { PromptHandoff } from '../lib/workspaceNavigation'
 import { PreviewPanel } from './Workspace'
 import { useEffect, useMemo, useState } from 'react'
 import { AlertCircle, Check, CircleStop, Film, Gauge, Image as ImageIcon, LoaderCircle, Play, RotateCcw, Sparkles, WandSparkles } from 'lucide-react'
@@ -51,7 +53,10 @@ function withoutPreview(file: MediaFile | null) {
   return result
 }
 
-export function Ltx25Workspace({ settings, models, pipelineReady, missingNodes, connected, liveConnected, livePreview, samplingPreviewNodeType, blurNsfwPreview, msrEnabled, msrReady, msrLoras, latestJob, submitting, cancelling, ollamaAvailable, onChooseImage, onGenerate, onCancel }: {
+export function Ltx25Workspace({ promptHandoff, onPromptConsumed,  settings, models, pipelineReady, missingNodes, connected, liveConnected, livePreview, samplingPreviewNodeType, blurNsfwPreview, msrEnabled, msrReady, msrLoras, latestJob, submitting, cancelling, ollamaAvailable, onChooseImage, onGenerate, onCancel }: {
+  promptHandoff?: PromptHandoff | null
+  onPromptConsumed?(id: string): void
+
   settings: AppSettings
   models: Ltx25ModelSelection
   pipelineReady: boolean
@@ -79,6 +84,7 @@ export function Ltx25Workspace({ settings, models, pipelineReady, missingNodes, 
   const [suggestion, setSuggestion] = useState('')
   const [assistantError, setAssistantError] = useState('')
   const set = <K extends keyof WorkspaceState>(key: K, value: WorkspaceState[K]) => setState((current) => ({ ...current, [key]: value }))
+  usePromptHandoff('ltx25', promptHandoff, prompt => set('prompt', prompt), onPromptConsumed)
   useEffect(() => {
     const loadPrompt = (event: Event) => set('prompt', (event as CustomEvent<string>).detail)
     window.addEventListener('oyama:load-ltx-prompt', loadPrompt)

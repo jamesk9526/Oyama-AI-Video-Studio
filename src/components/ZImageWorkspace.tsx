@@ -1,3 +1,5 @@
+import { usePromptHandoff } from '../lib/usePromptHandoff'
+import type { PromptHandoff } from '../lib/workspaceNavigation'
 import { PreviewPanel, ProductionLoading } from './Workspace'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, Check, CircleStop, Dices, Film, Gauge, ImagePlus, LoaderCircle, Sparkles, WandSparkles } from 'lucide-react'
@@ -61,9 +63,12 @@ type HistoryEntry = {
   outputs?: Record<string, { images?: Array<{ filename: string; subfolder?: string; type?: string }> }>
 }
 
-export function ZImageWorkspace({
+export function ZImageWorkspace({ promptHandoff, onPromptConsumed, 
   url, info, connected, ollamaAvailable, llmProvider, ollamaUrl, ollamaModel, outputDirectory, attentionBackend, gpuRouting, onUse, onUseLtx,
 }: {
+  promptHandoff?: PromptHandoff | null
+  onPromptConsumed?(id: string): void
+
   url: string
   info: ObjectInfo
   connected: boolean
@@ -79,6 +84,7 @@ export function ZImageWorkspace({
 }) {
   const initial = useMemo(readWorkspace, [])
   const [prompt, setPrompt] = useState(initial.prompt)
+  usePromptHandoff('zimage', promptHandoff, setPrompt, onPromptConsumed)
   const [negativePrompt, setNegativePrompt] = useState(initial.negativePrompt)
   const [resolution, setResolution] = useState(initial.resolution)
   const [variant, setVariant] = useState<ZImageVariant>(initial.variant)

@@ -1,6 +1,18 @@
 import type { View } from '../types'
 
 export type MusicEngine = 'acestep' | 'music3'
+export type PromptHandoff = { id: string; target: 'ltx25' | 'zimage' | 'acestep'; prompt: string }
+export type WorkspaceTask = 'plan' | 'video' | 'images' | 'audio' | 'assets' | 'library' | 'edit'
+export const workspaceTasks: Array<{ id: WorkspaceTask; label: string; view: View }> = [
+  { id: 'plan', label: 'Plan', view: 'scratchpad' }, { id: 'video', label: 'Video', view: 'create' },
+  { id: 'images', label: 'Images', view: 'zimage' }, { id: 'audio', label: 'Audio', view: 'music' },
+  { id: 'assets', label: 'Assets', view: 'characters' }, { id: 'library', label: 'Library', view: 'library' },
+  { id: 'edit', label: 'Edit', view: 'movie' },
+]
+export function workspaceTask(view: View) {
+  const task: WorkspaceTask | undefined = view === 'scratchpad' ? 'plan' : ['create', 'continue', 'ltx25', 'ltxripple'].includes(view) ? 'video' : ['zimage', 'photoedit'].includes(view) ? 'images' : view === 'music' ? 'audio' : ['characters', 'hair', 'wardrobes', 'accessories', 'locations', 'referenceprep'].includes(view) ? 'assets' : view === 'library' ? 'library' : ['movie', 'clipmaster'].includes(view) ? 'edit' : undefined
+  return workspaceTasks.find(item => item.id === task)
+}
 export type WorkspaceDestination = { view: View; engine?: MusicEngine; label: string; description: string; group: string }
 
 export const workspaceDestinations: WorkspaceDestination[] = [
@@ -25,6 +37,32 @@ export const workspaceDestinations: WorkspaceDestination[] = [
   { view: 'clipmaster', label: 'Clip Master', description: 'Trim, inspect, and refine individual clips.', group: 'Review & edit' },
   { view: 'settings', label: 'Settings', description: 'Connect ComfyUI, configure models, and troubleshoot setup.', group: 'Setup' },
 ]
+
+const toolOrder: Record<WorkspaceTask, Array<{ view: View; engine?: MusicEngine }>> = {
+  plan: [{ view: 'scratchpad' }],
+  video: [{ view: 'create' }, { view: 'continue' }, { view: 'ltx25' }, { view: 'ltxripple' }],
+  images: [{ view: 'zimage' }, { view: 'photoedit' }],
+  audio: [{ view: 'music', engine: 'acestep' }, { view: 'music', engine: 'music3' }],
+  assets: [{ view: 'referenceprep' }, { view: 'characters' }, { view: 'hair' }, { view: 'wardrobes' }, { view: 'accessories' }, { view: 'locations' }],
+  library: [{ view: 'library' }],
+  edit: [{ view: 'movie' }, { view: 'clipmaster' }],
+}
+
+const shortToolLabels: Partial<Record<View, string>> = {
+  create: 'H3 Video', continue: 'Continue', ltx25: 'LTX 2.5', ltxripple: 'Ripple',
+  zimage: 'Create Image', photoedit: 'Photo Edit', referenceprep: 'Reference Prep',
+  movie: 'Movie Editor', library: 'Library', scratchpad: 'Scratchpad',
+}
+
+export function workspaceTools(view: View): Array<WorkspaceDestination & { tabLabel: string }> {
+  const task = workspaceTask(view)
+  const keys = task ? toolOrder[task.id] : [{ view }]
+  return keys.map(key => {
+    const destination = workspaceDestinations.find(item => item.view === key.view && item.engine === key.engine)
+    if (!destination) throw new Error(`Missing workspace destination: ${key.view}`)
+    return { ...destination, tabLabel: shortToolLabels[destination.view] ?? destination.label.replace(/^(?:Music|Video) · /, '') }
+  })
+}
 
 export function workspaceLabel(view: View, engine: MusicEngine = 'acestep'): string {
   return workspaceDestinations.find(item => item.view === view && (!item.engine || item.engine === engine))?.label ?? view

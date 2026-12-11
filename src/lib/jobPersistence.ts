@@ -2,6 +2,10 @@ import type { GenerationJob, JobStatus } from '../types'
 
 const jobStatuses: JobStatus[] = ['queued', 'running', 'completed', 'failed', 'cancelled']
 
+export function retainedGenerationJobs(jobs: GenerationJob[]) {
+  return jobs.filter((job, index) => index < 100 || job.h3Snapshot || job.continuation || job.refinement || ((job.provider === 'minimax' || (!job.provider && typeof job.prompt === 'string')) && job.mediaType !== 'image' && job.mediaType !== 'audio'))
+}
+
 export function playableOutputUrl(value?: string) {
   if (!value || value.startsWith('minimax-media:')) return value
   try {
@@ -35,6 +39,7 @@ export function readSavedJobs(raw: string | null): GenerationJob[] {
       width: Number.isFinite(job.width) ? job.width! : 0,
       height: Number.isFinite(job.height) ? job.height! : 0,
       duration: Number.isFinite(job.duration) ? job.duration! : 0,
+      h3Snapshot: job.h3Snapshot?.version === 1 && job.h3Snapshot.options && job.h3Snapshot.graph && job.h3Snapshot.uploads ? job.h3Snapshot : undefined,
       promptId,
       outputUrl: typeof job.outputUrl === 'string' ? playableOutputUrl(job.outputUrl) : undefined,
       comfyActivity: Array.isArray(job.comfyActivity) ? job.comfyActivity.filter((entry) => entry && typeof entry.message === 'string' && Number.isFinite(entry.at) && Number.isFinite(new Date(entry.at).getTime())) : undefined,

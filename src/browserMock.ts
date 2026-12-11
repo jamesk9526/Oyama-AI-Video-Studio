@@ -213,6 +213,8 @@ export function installBrowserMock() {
     openStudio: async () => { if (window.opener && !window.opener.closed) window.opener.focus(); else window.open(location.pathname, 'oyama-studio') },
     openMovieEditor: async () => { window.open(`${location.pathname}?movieEditor=1`, 'oyama-ai-movie', 'popup=yes,width=1440,height=920,resizable=yes') },
     exportVideo: async () => { throw new Error('Video export requires the desktop app.') },
+    validateH3Latent: async () => { throw new Error('Saved-latent validation requires the Electron desktop app.') },
+    assembleContinuation: async () => { throw new Error('Branch assembly requires the Electron desktop app.') },
     prepareContinuationSource: async (sources) => sources[0],
     prepareRippleChunkSource: async (source) => source,
     assembleRippleChunks: async () => ({ path: 'C:/oyama-ui-e2e/ripple-long.mp4', name: 'ripple-long.mp4' }),

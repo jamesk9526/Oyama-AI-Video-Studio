@@ -1,3 +1,5 @@
+import { usePromptHandoff } from '../lib/usePromptHandoff'
+import type { PromptHandoff } from '../lib/workspaceNavigation'
 import { PreviewPanel, ProductionLoading } from './Workspace'
 import { useEffect, useMemo, useState } from 'react'
 import { AlertCircle, Check, CircleStop, Disc3, Gauge, Headphones, LoaderCircle, Music2, Play, RotateCcw, Sparkles, WandSparkles } from 'lucide-react'
@@ -33,7 +35,10 @@ function readState(): MusicState {
   catch { return defaults }
 }
 
-export function AceStepWorkspace({ settings, models, connected, pipelineReady, missingNodes, latestJob, submitting, cancelling, ollamaAvailable, onGenerate, onCancel, onSelectMusic3 }: {
+export function AceStepWorkspace({ promptHandoff, onPromptConsumed,  settings, models, connected, pipelineReady, missingNodes, latestJob, submitting, cancelling, ollamaAvailable, onGenerate, onCancel, onSelectMusic3 }: {
+  promptHandoff?: PromptHandoff | null
+  onPromptConsumed?(id: string): void
+
   settings: AppSettings
   models: AceStepModelSelection
   connected: boolean
@@ -58,6 +63,7 @@ export function AceStepWorkspace({ settings, models, connected, pipelineReady, m
   const sharedReady = Boolean(models.vae && models.textEncoderSmall && models.textEncoderLarge)
   const modelReady = Boolean(selectedModel && sharedReady && pipelineReady)
 
+  usePromptHandoff('acestep', promptHandoff, tags => setState(current => ({ ...current, tags })), onPromptConsumed)
   useEffect(() => { localStorage.setItem('acestep.workspace', JSON.stringify(state)) }, [state])
   useEffect(() => {
     const loadPrompt = (event: Event) => set('tags', (event as CustomEvent<string>).detail)

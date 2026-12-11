@@ -8,7 +8,7 @@
 .video-shell-active > .main-area > div[hidden] { display: none !important; }
 .video-shell-active > .main-area > .video-workspace-host:not([hidden]) { height: 100%; }
 .video-shell-active > .main-area > .notice { top: 70px; right: 164px; left: auto; width: min(420px, calc(100vw - 190px)); max-height: 88px; margin: 0; transform: none; }
-.video-workspace-shell { --video-line: #303b45; --video-panel: #151d23; --video-raised: #1c262e; --video-muted: #a0afbd; display: grid; grid-template-rows: 52px minmax(0,1fr) 64px; width: 100%; height: 100%; min-width: 0; background: #0e1419; color: #e9f0f6; font: 13px/1.4 Inter, 'Segoe UI', sans-serif; }
+.video-workspace-shell { --video-line: #303b45; --video-panel: #151d23; --video-raised: #1c262e; --video-muted: #a0afbd; display: grid; grid-template-rows: 52px auto minmax(0,1fr) 64px; width: 100%; height: 100%; min-width: 0; background: #0e1419; color: #e9f0f6; font: 13px/1.4 Inter, 'Segoe UI', sans-serif; }
 .video-workspace-shell *, .video-workspace-shell *::before, .video-workspace-shell *::after { box-sizing: border-box; }
 .video-workspace-shell button { font: inherit; cursor: pointer; }
 .video-workspace-shell button:disabled { opacity: .48; cursor: not-allowed; }
@@ -456,3 +456,4 @@
 @media (max-width: 900px) { .video-mode-reset { width: 36px; padding: 0; } .video-mode-reset span { display: none; } }
 @media (max-width: 760px) { .video-workspace-main { grid-template-columns: minmax(0,1fr); overflow: auto; } .video-workbench { min-height: 420px; border-right: 0; } .video-preview-column { min-height: 310px; border-top: 1px solid var(--video-line); } }
 @media (max-width: 600px) { .video-workspace-tab-panel { padding: 12px; } .video-preview-column { padding: 12px; } .video-mode-identity { min-width: 0; } .video-mode-bar .video-pipeline-state { display: none; } .video-workspace-shell .video-generate-context { display: none; } .video-workspace-shell .video-generate-bar { gap: 8px; } .video-workspace-shell .video-generate-summary > span { padding-inline: 5px; } }
+.video-preview-column:has(.h3-take-review){overflow:auto;gap:14px}.h3-create-handoff{display:grid;gap:12px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}

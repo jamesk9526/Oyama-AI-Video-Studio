@@ -485,6 +485,9 @@ export type H3RenderSettings = {
 }
 
 export type GenerationJob = {
+  h3Snapshot?: { version: 1; options: GenerationOptions; models: ModelSelection; uploads: { first?: UploadedFile; last?: UploadedFile; images: UploadedFile[]; videos: UploadedFile[]; audios: UploadedFile[] }; graph: import('./lib/workflow').ComfyPrompt; latentWidth: number; latentHeight: number }
+  refinement?: { parentJobId: string; target: 'refine' | 'h3'; steps: number; denoise: number }
+  assemblyTiming?: { trimFrames: number; blendFrames: number; throughTime?: number; hardCut: boolean; segmentDuration: number }
   segmentOutputUrl?: string
   segmentOutputPath?: string
   id: string
@@ -598,6 +601,8 @@ export type DesktopApi = {
   extractVideoFrames(source: string, positions: number[], outputDirectory: string, ffmpegPath: string): Promise<Array<{ path: string; name: string }>>
   trimVideo(source: string, start: number, end: number, outputDirectory: string, ffmpegPath: string): Promise<{ path: string; name: string }>
   exportVideo(source: string, suggestedName: string): Promise<string | null>
+  validateH3Latent(source: string, outputDirectory: string, width: number, height: number): Promise<string>
+  assembleContinuation(request: import('./lib/continuationTypes').ContinuationAssemblyRequest, outputDirectory: string, ffmpegPath: string): Promise<{ path: string; url: string; duration: number }>
   prepareContinuationSource(sources: string[], throughTime: number | null, outputDirectory: string, ffmpegPath: string): Promise<string>
   prepareRippleChunkSource(source: string, startFrame: number, sourceFrames: number, outputDirectory: string, ffmpegPath: string): Promise<string>
   assembleRippleChunks(clips: Array<{ source: string; sourceFrames: number; overlapFrames: number }>, originalSource: string, duration: number, width: number, height: number, blend: boolean, outputDirectory: string, ffmpegPath: string): Promise<{ path: string; name: string }>

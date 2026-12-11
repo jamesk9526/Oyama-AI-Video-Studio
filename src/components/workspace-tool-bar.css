@@ -1,0 +1,17 @@
+.workspace-tool-bar { position: sticky; z-index: 40; top: 0; display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 46px; padding: 5px 12px; border-bottom: 1px solid var(--line); background: var(--surface); color: var(--text); }
+.workspace-tool-space { display: grid; min-width: 76px; padding: 0 12px 0 2px; color: var(--text); font-size: 11px; font-weight: 750; line-height: 1.1; white-space: nowrap; }
+.workspace-tool-space small { margin-top: 3px; color: var(--muted-2); font-size: 9px; font-weight: 500; }
+.workspace-tool-tabs { display: flex; flex: 1 1 auto; align-items: center; gap: 6px; min-width: 0; }
+.workspace-tool-tab, .workspace-tool-more, .workspace-tool-all { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 5px; min-height: 34px; padding: 0 12px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--muted); font: 650 11px/1 Inter, 'Segoe UI', sans-serif; white-space: nowrap; cursor: pointer; }
+.workspace-tool-tab:hover, .workspace-tool-more:hover, .workspace-tool-all:hover { border-color: var(--line); background: var(--surface-2); color: var(--text); }
+.workspace-tool-tab.active { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); background: var(--accent-soft); color: var(--accent); }
+.workspace-tool-more { border-color: var(--line); }
+.workspace-tool-all { margin-left: auto; border-color: var(--line); background: var(--surface-2); color: var(--text); }
+.workspace-tool-tab:focus-visible, .workspace-tool-more:focus-visible, .workspace-tool-all:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.workspace-tool-measure { position: absolute; inset: auto auto 0 0; display: flex; gap: 6px; visibility: hidden; pointer-events: none; white-space: nowrap; }
+.workspace-tool-menu { min-width: 220px; max-width: min(320px, calc(100vw - 24px)); border-color: var(--line-strong); background: var(--surface-2); }
+.workspace-tool-menu .ui-menu-item { justify-content: space-between; gap: 12px; min-height: 44px; color: var(--text); }
+.workspace-tool-menu .ui-menu-item > span { display: grid; gap: 2px; }
+.workspace-tool-menu .ui-menu-item small { color: var(--muted-2); font-size: 10px; line-height: 1.3; }
+.workspace-tool-menu .ui-menu-item[data-highlighted] { background: var(--surface-3); }
+@media (max-width: 600px) { .workspace-tool-bar { padding-inline: 8px; } .workspace-tool-space { display: none; } .workspace-tool-all { padding-inline: 9px; } .workspace-tool-all span { display: none; } }

@@ -1,6 +1,8 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, session } from 'electron'
 import { constants, createReadStream, createWriteStream, existsSync } from 'node:fs'
 import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rename, rmdir, stat, unlink, writeFile } from 'node:fs/promises'
+import { validateH3Latent } from './h3Latent.js'
+import { assemblyFilter, validateAssembly, type AssemblyRequest } from './continuationMedia.js'
 import { writeAtomicFile } from './atomicFile.js'
 import { cancelComfyPrompt } from './comfyCancellation.js'
 import { readGpuTelemetry } from './gpuTelemetry.js'
@@ -1123,6 +1125,7 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('window:open-studio', () => { if (!studioWindow || studioWindow.isDestroyed()) createWindow(); if (studioWindow?.isMinimized()) studioWindow.restore(); studioWindow?.show(); studioWindow?.focus() })
   ipcMain.handle('window:open-movie-editor', () => { createMovieEditorWindow() })
+  ipcMain.handle('h3:validate-latent', (_event, source: string, outputDirectory: string, width: number, height: number) => validateH3Latent(source, outputDirectory, width, height))
   ipcMain.handle('video:continuation-source', async (_event, sources: string[], throughTime: number | null, outputDirectory: string, ffmpegPath: string) => {
     if (!Array.isArray(sources) || !sources.length || sources.length > 8) throw new Error('Select a valid continuation source.')
     if (throughTime !== null && (!Number.isFinite(throughTime) || throughTime < 0)) throw new Error('Choose a valid source frame.')
@@ -1720,6 +1723,47 @@ app.whenReady().then(async () => {
       return { path: output, url: `minimax-media://local?path=${encodeURIComponent(output)}` }
     } catch (error) { await unlink(output).catch(() => undefined); throw error }
     finally { await Promise.all(temporary.map(path => unlink(path).catch(() => undefined))) }
+  })
+  ipcMain.handle('video:continuation-assemble', async (_event, request: AssemblyRequest, outputDirectory: string, ffmpegPath: string) => {
+    validateAssembly(request)
+    const directory = join(outputDirectory, 'continuations')
+    await mkdir(directory, { recursive: true })
+    const working = await mkdtemp(join(app.getPath('temp'), 'oyama-branch-'))
+    const temporary: string[] = []
+    const encode = ['-r', '24', '-fps_mode', 'cfr', '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ar', '48000', '-ac', '2', '-movflags', '+faststart']
+    try {
+      let current = ''
+      let duration = 0
+      for (let index = 0; index < request.clips.length; index += 1) {
+        const clip = request.clips[index]
+        const source = await resolveVideoSource(clip.source)
+        if (clip.source.startsWith('minimax-media:') && new URL(clip.source).hostname === 'comfy') temporary.push(source)
+        const metadata = JSON.parse(await runFfprobe(ffmpegPath, ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', source])) as { streams?: Array<{ codec_type: string }>; format?: { duration?: string } }
+        const actual = Number(metadata.format?.duration)
+        if (!metadata.streams?.some(stream => stream.codec_type === 'video') || !Number.isFinite(actual) || Math.abs(actual - clip.duration) > 0.15) throw new Error('A selected clip has changed or has inconsistent duration. Review its take before exporting.')
+        const normalized = join(working, `clip-${index}.mp4`)
+        temporary.push(normalized)
+        const audio = metadata.streams.some(stream => stream.codec_type === 'audio')
+        await runFfmpeg(ffmpegPath, ['-y', '-i', source, ...(!audio ? ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo'] : []), '-map', '0:v:0', '-map', audio ? '0:a:0' : '1:a:0', '-vf', `fps=24,scale=${request.width}:${request.height}:force_original_aspect_ratio=decrease,pad=${request.width}:${request.height}:(ow-iw)/2:(oh-ih)/2,setsar=1`, '-t', String(clip.duration), ...encode, normalized])
+        if (!index) { current = normalized; duration = clip.duration; continue }
+        const seam = assemblyFilter(duration, clip)
+        const joined = join(working, `join-${index}.mp4`)
+        temporary.push(joined)
+        await runFfmpeg(ffmpegPath, ['-y', '-i', current, '-i', normalized, '-filter_complex', seam.filter, '-map', '[v]', '-map', '[a]', '-t', String(seam.duration), ...encode, joined])
+        current = joined
+        duration = seam.duration
+      }
+      const name = (typeof request.name === 'string' ? request.name : 'Sequence').replace(/[^a-z0-9_-]/gi, '-').slice(0, 80) || 'Sequence'
+      const output = join(directory, `${name}_${randomUUID()}.mp4`)
+      const staged = `${output}.partial`
+      temporary.push(staged)
+      await copyFile(current, staged, constants.COPYFILE_EXCL)
+      await rename(staged, output)
+      return { path: output, url: `minimax-media://local?path=${encodeURIComponent(output)}`, duration }
+    } finally {
+      await Promise.all(temporary.map(file => unlink(file).catch(() => undefined)))
+      await rmdir(working).catch(() => undefined)
+    }
   })
   ipcMain.handle('video:join', async (_event, clips: Array<{ source: string; start?: number; end?: number }>, outputDirectory: string, ffmpegPath: string) => {
     if (!Array.isArray(clips) || clips.length < 2) throw new Error('Add at least two clips to join.')
